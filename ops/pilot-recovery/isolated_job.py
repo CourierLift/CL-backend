@@ -68,9 +68,14 @@ def monitor(c,now=None):
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("role",choices=("writer","monitor"));a=parser.parse_args()
     if not os.environ.get("DRILL_RELEASE_SHA") or os.environ["DRILL_RELEASE_SHA"]!=os.environ.get("RENDER_GIT_COMMIT"): sys.exit("unapproved release")
+    # Cron command overrides may bypass the image's runtime_entry.py.
+    # Remove only the upstream image metadata it strips; reject connection overrides.
+    for k in ("PG_MAJOR","PG_VERSION","PGDATA"): os.environ.pop(k,None)
+    if any(k.startswith("PG") for k in os.environ): sys.exit("unexpected database client override")
     if any(os.getenv(k) for k in ("DATABASE_URL","CL_DATABASE_URL","CL_OBJECT_STORAGE_BACKEND")):sys.exit("unexpected application configuration")
     os.environ.update(CL_APP_ENV="test",CL_DATABASE_URL="sqlite:///:memory:")
     c=boto3.client("s3",region_name="us-west-2",endpoint_url="https://s3.us-west-2.amazonaws.com",aws_access_key_id=os.environ["DRILL_ACCESS_KEY"],aws_secret_access_key=os.environ["DRILL_SECRET_KEY"])
     with tempfile.TemporaryDirectory() as work:
         try: print(json.dumps(writer(c,Path(work)) if a.role=="writer" else monitor(c)))
+        except cut.CutoverError as exc: sys.exit("isolated database safeguard: "+str(exc))
         except Exception as exc: sys.exit("isolated "+a.role+" failed: "+type(exc).__name__+" "+("missing or stale" if str(exc)=="missing or stale checkpoint" else "check execution"))
